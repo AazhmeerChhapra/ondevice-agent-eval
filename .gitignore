@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.default_model
+results/*/
+results/history.jsonl
+!results/.gitkeep
+.DS_Store

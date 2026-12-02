@@ -1,0 +1,24 @@
+{"id": "q01", "question": "What is the default access level in Swift if you don't specify one?", "gold_sections": ["AccessControl#4"], "required_keywords": [["internal"]]}
+{"id": "q02", "question": "Which access level is the most open, allowing subclassing outside the defining module?", "gold_sections": ["AccessControl#2"], "required_keywords": [["open"]]}
+{"id": "q03", "question": "What keyword makes a closure escaping when passed to a function?", "gold_sections": ["Closures#11"], "required_keywords": [["@escaping"]]}
+{"id": "q04", "question": "What does an autoclosure do?", "gold_sections": ["Closures#12"], "required_keywords": [["delay", "delays"], ["evaluat"]]}
+{"id": "q05", "question": "How do you resolve a strong reference cycle between a closure and a class instance?", "gold_sections": ["AutomaticReferenceCounting#10", "AutomaticReferenceCounting#11", "AutomaticReferenceCounting#12"], "required_keywords": [["capture list"]]}
+{"id": "q06", "question": "When should you use an unowned reference instead of a weak reference?", "gold_sections": ["AutomaticReferenceCounting#6", "AutomaticReferenceCounting#5"], "required_keywords": [["same lifetime", "longer lifetime"]]}
+{"id": "q07", "question": "Are structures value types or reference types in Swift?", "gold_sections": ["ClassesAndStructures#6"], "required_keywords": [["value type"]]}
+{"id": "q08", "question": "Which operators check whether two constants refer to the same class instance?", "gold_sections": ["ClassesAndStructures#8"], "required_keywords": [["==="]]}
+{"id": "q09", "question": "How do you call several asynchronous functions in parallel?", "gold_sections": ["Concurrency#3"], "required_keywords": [["async let"]]}
+{"id": "q10", "question": "What keyword do you write before a call to an asynchronous function?", "gold_sections": ["Concurrency#1"], "required_keywords": [["await"]]}
+{"id": "q11", "question": "What is an actor in Swift concurrency?", "gold_sections": ["Concurrency#9"], "required_keywords": [["reference type"], ["mutable state", "one task at a time"]]}
+{"id": "q12", "question": "What does the defer statement do?", "gold_sections": ["ControlFlow#15", "ErrorHandling#8"], "required_keywords": [["defer"], ["leav", "end of", "exits"]]}
+{"id": "q13", "question": "Does a Swift switch statement fall through to the next case by default?", "gold_sections": ["ControlFlow#7", "ControlFlow#12"], "required_keywords": [["fallthrough"]]}
+{"id": "q14", "question": "How do you check API availability before using a newer API?", "gold_sections": ["ControlFlow#16"], "required_keywords": [["#available"]]}
+{"id": "q15", "question": "What does a guard statement require?", "gold_sections": ["ControlFlow#14"], "required_keywords": [["else"]]}
+{"id": "q16", "question": "How can you iterate over all the cases of an enumeration?", "gold_sections": ["Enumerations#3"], "required_keywords": [["caseiterable"], ["allcases"]]}
+{"id": "q17", "question": "What keyword marks a recursive enumeration case?", "gold_sections": ["Enumerations#8"], "required_keywords": [["indirect"]]}
+{"id": "q18", "question": "How does try? handle an error thrown by a function?", "gold_sections": ["ErrorHandling#5"], "required_keywords": [["nil"]]}
+{"id": "q19", "question": "What does try! do?", "gold_sections": ["ErrorHandling#6"], "required_keywords": [["runtime error"]]}
+{"id": "q20", "question": "What is two-phase initialization for classes?", "gold_sections": ["Initialization#17"], "required_keywords": [["phase"], ["stored propert"]]}
+{"id": "q21", "question": "What keyword marks a convenience initializer?", "gold_sections": ["Initialization#15"], "required_keywords": [["convenience"]]}
+{"id": "q22", "question": "What is an associated type in a protocol?", "gold_sections": ["Generics#10"], "required_keywords": [["associatedtype"]]}
+{"id": "q23", "question": "What does a generic where clause let you do?", "gold_sections": ["Generics#15"], "required_keywords": [["requirement", "constraint"]]}
+{"id": "q24", "question": "What protocol must a type conform to to be safely shared across concurrency domains?", "gold_sections": ["Concurrency#11"], "required_keywords": [["sendable"]]}
