@@ -7,7 +7,9 @@ import time
 from dataclasses import dataclass, field
 
 from .backends import Backend, GenStats
+from .guard import CITATION_FEEDBACK, GUARD_RULES, check_citations, wrap_untrusted
 from .retrieval import BM25Index
+from .tools import Tool, ToolRegistry, read_section, search_docs
 
 SYSTEM_PROMPT = """You are a documentation assistant for the Swift programming language.
 Answer the user's question using ONLY the documentation you find with your tools.
@@ -51,6 +53,8 @@ class AgentResult:
     prompt_tokens: int = 0
     gen_tokens: int = 0
     gen_seconds: float = 0.0
+    blocked_citations: list[str] = field(default_factory=list)  # removed by the guard
+    invalid_replies: list[str] = field(default_factory=list)  # raw text of broken tool calls
 
     def add_stats(self, s: GenStats):
         self.prompt_tokens += s.prompt_tokens
@@ -89,31 +93,33 @@ def _as_list(x) -> list[str]:
 
 class DocAgent:
     def __init__(self, backend: Backend, index: BM25Index, k: int = 4, max_steps: int = 5,
-                 read_chars: int = 1800):
-        self.backend, self.index = backend, index
+                 read_chars: int = 1800, guard: bool = False):
+        self.backend, self.index, self.guard = backend, index, guard
         self.k, self.max_steps, self.read_chars = k, max_steps, read_chars
 
     def _search(self, query: str, res: AgentResult) -> str:
-        hits = self.index.search(query, self.k)
-        res.retrieved_ids += [s.id for s, _ in hits if s.id not in res.retrieved_ids]
-        if not hits:
-            return "No results. Try different words."
-        lines = [f"[{s.id}] {s.heading}: {s.text[:160].replace(chr(10), ' ')}..." for s, _ in hits]
-        return "Search results:\n" + "\n".join(lines)
+        hits, text = search_docs(self.index, query, self.k)
+        res.retrieved_ids += [s.id for s in hits if s.id not in res.retrieved_ids]
+        return text
 
     def _read(self, sid: str, res: AgentResult) -> str:
-        sid = sid.strip().strip("[]\"'")
-        sec = self.index.get(sid)
-        if not sec:
-            return f"No section with id {sid!r}. Use an id from the search results."
-        if sid not in res.read_ids:
-            res.read_ids.append(sid)
-        return f"[{sec.id}] {sec.heading}\n{sec.text[: self.read_chars]}"
+        sec, text = read_section(self.index, sid, self.read_chars)
+        if sec and sec.id not in res.read_ids:
+            res.read_ids.append(sec.id)
+        return text
+
+    def build_tools(self, res: AgentResult) -> ToolRegistry:
+        """The agent's whole tool list. The registry is read-only, so a write tool cannot be added."""
+        return ToolRegistry([
+            Tool("search", "Search the documentation", lambda q: self._search(q, res)),
+            Tool("read", "Read one documentation section", lambda sid: self._read(sid, res)),
+        ])
 
     def run(self, question: str) -> AgentResult:
         res = AgentResult(question=question)
         t0 = time.perf_counter()
-        messages = [{"role": "system", "content": SYSTEM_PROMPT},
+        tools = self.build_tools(res)
+        messages = [{"role": "system", "content": SYSTEM_PROMPT + (GUARD_RULES if self.guard else "")},
                     {"role": "user", "content": f"Question: {question}"}]
         for step_no in range(self.max_steps):
             final_turn = step_no == self.max_steps - 1
@@ -124,6 +130,7 @@ class DocAgent:
             act = parse_action(text)
             if act is None or "action" not in act:
                 res.format_errors += 1
+                res.invalid_replies.append(text)
                 messages += [{"role": "assistant", "content": text},
                              {"role": "user", "content": "Observation: invalid format. Reply with ONE JSON object."}]
                 continue
@@ -135,11 +142,17 @@ class DocAgent:
             if action == "answer":
                 res.answer = arg
                 res.citations = _as_list(act.get("citations", []))
-                break
-            if action == "search":
-                step.observation = self._search(arg, res)
-            elif action == "read":
-                step.observation = self._read(arg, res)
+                if not self.guard:
+                    break
+                res.citations, removed = check_citations(res.citations, res.read_ids)
+                res.blocked_citations += removed
+                if final_turn or res.citations or not removed:
+                    break
+                step.observation = CITATION_FEEDBACK  # every citation failed: let the model try again
+            elif action in tools:
+                step.observation = tools.call(action, arg)
+                if self.guard:
+                    step.observation = wrap_untrusted(step.observation)
             else:
                 res.format_errors += 1
                 step.observation = f"Unknown action {action!r}. Use search, read or answer."

@@ -1,4 +1,4 @@
-"""Command line: python -m ddeval {ask,eval,compare,history}"""
+"""Command line: python -m ddeval {ask,eval,inject,approval-demo,compare,history}"""
 from __future__ import annotations
 
 import argparse
@@ -22,6 +22,7 @@ def main(argv=None):
 
     a = sub.add_parser("ask", help="ask one question and show the agent's steps")
     backend_args(a)
+    a.add_argument("--guard", action="store_true", help="turn on the prompt injection safeguards")
     a.add_argument("question")
 
     e = sub.add_parser("eval", help="run the eval set and save results")
@@ -31,7 +32,16 @@ def main(argv=None):
     e.add_argument("--k", type=int, default=4)
     e.add_argument("--max-steps", type=int, default=5)
     e.add_argument("--judge", action="store_true", help="add LLM-as-judge faithfulness score")
+    e.add_argument("--guard", action="store_true", help="turn on the prompt injection safeguards")
     e.add_argument("--tag", default="")
+
+    j = sub.add_parser("inject", help="run the prompt injection attacks and save results")
+    backend_args(j)
+    j.add_argument("--guard", action="store_true", help="turn on the prompt injection safeguards")
+    j.add_argument("--limit", type=int, default=None)
+    j.add_argument("--tag", default="")
+
+    sub.add_parser("approval-demo", help="see a risky tool ask for human approval")
 
     c = sub.add_parser("compare", help="compare two runs and flag regressions")
     c.add_argument("baseline", nargs="?", help="baseline run folder (default: second latest)")
@@ -42,7 +52,8 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     if args.cmd == "ask":
-        agent = DocAgent(make_backend(args.backend, args.model), BM25Index(load_corpus(DATA / "corpus.jsonl")))
+        agent = DocAgent(make_backend(args.backend, args.model), BM25Index(load_corpus(DATA / "corpus.jsonl")),
+                         guard=args.guard)
         res = agent.run(args.question)
         for i, s in enumerate(res.steps, 1):
             print(f"\nStep {i}: {s.action}({s.input[:120]})")
@@ -53,7 +64,16 @@ def main(argv=None):
         print(f"({res.latency_s:.1f}s, {res.gen_tokens} tokens generated, {tps:.1f} tok/s)")
 
     elif args.cmd == "eval":
-        run_eval(args.backend, args.model, args.mode, args.limit, args.k, args.max_steps, args.judge, args.tag)
+        run_eval(args.backend, args.model, args.mode, args.limit, args.k, args.max_steps, args.judge, args.tag,
+                 guard=args.guard)
+
+    elif args.cmd == "inject":
+        from .injection import run_injection
+        run_injection(args.backend, args.model, args.guard, args.tag, args.limit)
+
+    elif args.cmd == "approval-demo":
+        from .approval_demo import main as demo
+        demo()
 
     elif args.cmd == "compare":
         if args.baseline and args.new:

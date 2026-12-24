@@ -28,6 +28,7 @@ def score_item(item: dict, res: AgentResult) -> dict:
         "question": item["question"],
         "answer": res.answer,
         "citations": cited,
+        "blocked_citations": res.blocked_citations,
         "retrieval_hit": bool(gold & set(res.retrieved_ids)),
         "read_hit": bool(gold & set(res.read_ids)),
         "citation_hit": bool(gold & set(cited)),

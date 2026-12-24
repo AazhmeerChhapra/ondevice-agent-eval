@@ -33,10 +33,12 @@ def load_items(path: Path | None = None, limit: int | None = None) -> list[dict]
 
 def run_eval(backend_kind: str, model: str | None, mode: str = "agent", limit: int | None = None,
              k: int = 4, max_steps: int = 5, use_judge: bool = False, tag: str = "",
-             results_dir: Path = RESULTS, verbose: bool = True) -> Path:
+             results_dir: Path = RESULTS, verbose: bool = True, guard: bool = False) -> Path:
+    if guard and mode != "agent":
+        raise ValueError("The guard only applies to agent mode")
     index = BM25Index(load_corpus(DATA / "corpus.jsonl"))
     backend = make_backend(backend_kind, model)
-    runner = DocAgent(backend, index, k=k, max_steps=max_steps) if mode == "agent" else RAGBaseline(backend, index, k=k)
+    runner = DocAgent(backend, index, k=k, max_steps=max_steps, guard=guard) if mode == "agent" else RAGBaseline(backend, index, k=k)
     items = load_items(limit=limit)
 
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{tag}" if tag else "")
@@ -44,7 +46,7 @@ def run_eval(backend_kind: str, model: str | None, mode: str = "agent", limit: i
     out.mkdir(parents=True, exist_ok=True)
     config = {
         "run_id": run_id, "backend": backend_kind, "model": getattr(backend, "model_name", model),
-        "mode": mode, "k": k, "max_steps": max_steps, "judge": use_judge, "n_items": len(items),
+        "mode": mode, "k": k, "max_steps": max_steps, "judge": use_judge, "guard": guard, "n_items": len(items),
         "machine": f"{platform.system()} {platform.machine()}", "python": platform.python_version(),
     }
     (out / "config.json").write_text(json.dumps(config, indent=2))
