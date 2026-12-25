@@ -10,12 +10,12 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from .retrieval import BM25Index, load_corpus
-from .runs import DATA
+from .integrity import load_trusted_corpus
+from .retrieval import BM25Index
 from .tools import read_section, search_docs
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
-index = BM25Index(load_corpus(DATA / "corpus.jsonl"))
+index = BM25Index(load_trusted_corpus())
 server = MCPServer("swift-docs")
 
 

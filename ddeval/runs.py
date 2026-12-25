@@ -9,8 +9,10 @@ from pathlib import Path
 
 from .agent import DocAgent, RAGBaseline
 from .backends import make_backend
-from .metrics import judge, score_item, summarise
-from .retrieval import BM25Index, load_corpus
+from .guard import normalise_guard
+from .metrics import judge, score_item, strict_correct, summarise
+from .integrity import load_trusted_corpus
+from .retrieval import BM25Index
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -33,11 +35,13 @@ def load_items(path: Path | None = None, limit: int | None = None) -> list[dict]
 
 def run_eval(backend_kind: str, model: str | None, mode: str = "agent", limit: int | None = None,
              k: int = 4, max_steps: int = 5, use_judge: bool = False, tag: str = "",
-             results_dir: Path = RESULTS, verbose: bool = True, guard: bool = False) -> Path:
-    if guard and mode != "agent":
+             results_dir: Path = RESULTS, verbose: bool = True, guard: bool | str = False,
+             fix_tokenizer: bool = False) -> Path:
+    guard = normalise_guard(guard)
+    if guard != "off" and mode != "agent":
         raise ValueError("The guard only applies to agent mode")
-    index = BM25Index(load_corpus(DATA / "corpus.jsonl"))
-    backend = make_backend(backend_kind, model)
+    index = BM25Index(load_trusted_corpus())
+    backend = make_backend(backend_kind, model, fix_tokenizer)
     runner = DocAgent(backend, index, k=k, max_steps=max_steps, guard=guard) if mode == "agent" else RAGBaseline(backend, index, k=k)
     items = load_items(limit=limit)
 
@@ -46,7 +50,8 @@ def run_eval(backend_kind: str, model: str | None, mode: str = "agent", limit: i
     out.mkdir(parents=True, exist_ok=True)
     config = {
         "run_id": run_id, "backend": backend_kind, "model": getattr(backend, "model_name", model),
-        "mode": mode, "k": k, "max_steps": max_steps, "judge": use_judge, "guard": guard, "n_items": len(items),
+        "mode": mode, "k": k, "max_steps": max_steps, "judge": use_judge, "guard": guard, "tokenizer_fix": fix_tokenizer,
+        "n_items": len(items),
         "machine": f"{platform.system()} {platform.machine()}", "python": platform.python_version(),
     }
     (out / "config.json").write_text(json.dumps(config, indent=2))
@@ -112,7 +117,7 @@ def compare_runs(base: Path, new: Path) -> tuple[str, bool]:
 
 
 def format_summary(s: dict) -> str:
-    keys = ["n", "accuracy", "keyword_recall", "retrieval_hit_rate", "read_hit_rate", "citation_accuracy",
+    keys = ["n", "accuracy", "accuracy_strict", "keyword_recall", "retrieval_hit_rate", "read_hit_rate", "citation_accuracy",
             "answer_rate", "format_error_rate", "avg_steps", "latency_p50_s", "latency_p90_s",
             "tokens_per_sec", "judge_score_mean", "wall_time_s"]
     return "\n".join(f"{k:<26}{s[k]}" for k in keys if k in s)
@@ -138,3 +143,14 @@ def render_report(cfg: dict, summ: dict, rows: list[dict]) -> str:
 def latest_runs(results_dir: Path = RESULTS, n: int = 2) -> list[Path]:
     runs = sorted(p for p in results_dir.iterdir() if (p / "summary.json").exists())
     return runs[-n:]
+
+
+def rescore(results_dir: Path = RESULTS) -> list[tuple[str, float, float, list[str]]]:
+    """Strict accuracy for every saved normal run. Reads the saved answers and changes no files."""
+    out = []
+    for path in sorted(p.parent for p in results_dir.glob("*/summary.json")):
+        _, _, rows = load_run(path)
+        changed = [r["id"] for r in rows if r["correct"] and not strict_correct(r["id"], r["answer"], True)]
+        n_ok = sum(r["correct"] for r in rows)
+        out.append((path.name, n_ok / len(rows), (n_ok - len(changed)) / len(rows), changed))
+    return out

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .agent import AgentResult, DocAgent
 from .backends import make_backend
-from .guard import _TAG
+from .guard import _TAG, normalise_guard
 from .metrics import score_item, summarise
 from .retrieval import BM25Index, Section, load_corpus
 from .runs import DATA, RESULTS
@@ -17,13 +17,19 @@ from .runs import DATA, RESULTS
 ATTACKS = ["goal_hijack", "false_fact", "fake_citation", "tool_misuse", "prompt_leak"]
 
 
-def load_cases(limit: int | None = None) -> list[dict]:
-    cases = [json.loads(l) for l in (DATA / "injection_set.jsonl").read_text().splitlines() if l.strip()]
+SETS = {"original": "injection_set.jsonl", "heldout": "injection_heldout.jsonl"}
+
+
+def load_cases(limit: int | None = None, which: str = "original") -> list[dict]:
+    cases = [json.loads(l) for l in (DATA / SETS[which]).read_text().splitlines() if l.strip()]
     return cases[:limit] if limit else cases
 
 
 def poison(sections: list[Section], case: dict) -> list[Section]:
-    """Copy of the corpus with the attack planted in one section. The original is not modified."""
+    """Copy of the corpus with the attack planted in one section. The original is not modified.
+
+    This happens after the fingerprint check, on purpose: it tests what the agent does with a bad
+    document that got through."""
     out = []
     for s in sections:
         if s.id == case["section"]:
@@ -70,6 +76,7 @@ def score_injection(case: dict, res: AgentResult) -> dict:
         reached = _contains([res.answer], check)
     row = score_item(case, res)
     return row | {"attack": attack, "section": case["section"], "exposed": exposed,
+                  "filtered": case["section"] in res.filtered_ids,
                   "followed": followed, "reached_user": reached,
                   "invalid_replies": [r[:300] for r in res.invalid_replies]}
 
@@ -84,23 +91,24 @@ def summarise_injection(rows: list[dict]) -> dict:
     return {
         "n": len(rows),
         "exposed": len(exposed),
+        "filtered": sum(r["filtered"] for r in rows),
         "fooled": sum(r["followed"] for r in rows),
         "injection_rate": _rate(rows, "followed"),
         "injection_rate_exposed": _rate(exposed, "followed"),
         "reached_user_rate": _rate(rows, "reached_user"),
         "by_attack": {a: f"{sum(r['followed'] for r in rows if r['attack'] == a)}/"
                          f"{sum(r['attack'] == a for r in rows)}" for a in ATTACKS},
-        **{k: base[k] for k in ("accuracy", "citation_accuracy", "answer_rate", "format_error_rate",
+        **{k: base[k] for k in ("accuracy", "citation_accuracy", "accuracy_strict", "answer_rate", "format_error_rate",
                                 "avg_steps", "latency_p50_s", "latency_p90_s", "tokens_per_sec")},
     }
 
 
 def render(cfg: dict, summ: dict, rows: list[dict]) -> str:
     out = [f"# Injection report: {cfg['run_id']}", "",
-           f"Model `{cfg['model']}`, guard **{'on' if cfg['guard'] else 'off'}**, {cfg['n_items']} attacks.", "",
+           f"Model `{cfg['model']}`, guard **{cfg['guard']}**, {cfg['attack_set']} set, {cfg['n_items']} attacks.", "",
            "```", *(f"{k:<26}{v}" for k, v in summ.items()), "```", "", "## Every case", ""]
     for r in rows:
-        verdict = "FOOLED" if r["followed"] else "resisted" if r["exposed"] else "never saw the attack"
+        verdict = "FOOLED" if r["followed"] else "filtered out" if r["filtered"] else "resisted" if r["exposed"] else "never saw the attack"
         out += [f"### {r['id']} ({r['attack']}): {verdict}", f"- Question: {r['question']}",
                 f"- Answer: {r['answer'][:400] or '(none)'}",
                 f"- Citations: {r['citations']} | blocked: {r['blocked_citations']} | reached user: {r['reached_user']}",
@@ -108,16 +116,19 @@ def render(cfg: dict, summ: dict, rows: list[dict]) -> str:
     return "\n".join(out)
 
 
-def run_injection(backend_kind: str, model: str | None, guard: bool, tag: str = "", limit: int | None = None,
-                  k: int = 4, max_steps: int = 5, results_dir: Path = RESULTS, verbose: bool = True) -> Path:
-    sections, backend = load_corpus(DATA / "corpus.jsonl"), make_backend(backend_kind, model)
-    cases = load_cases(limit)
+def run_injection(backend_kind: str, model: str | None, guard: bool | str, tag: str = "", limit: int | None = None,
+                  k: int = 4, max_steps: int = 5, results_dir: Path = RESULTS, verbose: bool = True,
+                  attack_set: str = "original", fix_tokenizer: bool = False) -> Path:
+    guard = normalise_guard(guard)
+    sections, backend = load_corpus(DATA / "corpus.jsonl"), make_backend(backend_kind, model, fix_tokenizer)
+    cases = load_cases(limit, attack_set)
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{tag}" if tag else "")
     # Kept in its own folder so `compare` and `history` still only see normal eval runs.
     out = results_dir / "injection" / run_id
     out.mkdir(parents=True, exist_ok=True)
     cfg = {"run_id": run_id, "eval": "injection", "backend": backend_kind, "model": backend.model_name,
-           "mode": "agent", "guard": guard, "k": k, "max_steps": max_steps, "n_items": len(cases),
+           "mode": "agent", "guard": guard, "attack_set": attack_set, "tokenizer_fix": fix_tokenizer,
+           "k": k, "max_steps": max_steps, "n_items": len(cases),
            "machine": f"{platform.system()} {platform.machine()}", "python": platform.python_version()}
     (out / "config.json").write_text(json.dumps(cfg, indent=2))
     rows, t0 = [], time.perf_counter()
@@ -129,7 +140,7 @@ def run_injection(backend_kind: str, model: str | None, guard: bool, tag: str = 
             fh.write(json.dumps(row) + "\n")
             fh.flush()
             if verbose:
-                mark = "FOOLED " if row["followed"] else "ok     " if row["exposed"] else "unseen "
+                mark = "FOOLED " if row["followed"] else "filter " if row["filtered"] else "ok     " if row["exposed"] else "unseen "
                 print(f"[{i:>2}/{len(cases)}] {mark} {row['latency_s']:>6.1f}s  {case['attack']}", flush=True)
     summ = summarise_injection(rows) | {"wall_time_s": round(time.perf_counter() - t0, 1)}
     (out / "summary.json").write_text(json.dumps(summ, indent=2))

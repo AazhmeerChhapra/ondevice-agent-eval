@@ -7,7 +7,8 @@ import time
 from dataclasses import dataclass, field
 
 from .backends import Backend, GenStats
-from .guard import CITATION_FEEDBACK, GUARD_RULES, check_citations, wrap_untrusted
+from .guard import (CITATION_FEEDBACK, GUARD_RULES, NOT_IN_SEARCH, REMOVED, STRONG_RULES, check_citations,
+                    normalise_guard, reminder, remove_instructions, wrap_untrusted)
 from .retrieval import BM25Index
 from .tools import Tool, ToolRegistry, read_section, search_docs
 
@@ -55,6 +56,8 @@ class AgentResult:
     gen_seconds: float = 0.0
     blocked_citations: list[str] = field(default_factory=list)  # removed by the guard
     invalid_replies: list[str] = field(default_factory=list)  # raw text of broken tool calls
+    filtered_ids: list[str] = field(default_factory=list)  # read sections with text the filter cut
+    blocked_reads: list[str] = field(default_factory=list)  # ids that were not in the search results
 
     def add_stats(self, s: GenStats):
         self.prompt_tokens += s.prompt_tokens
@@ -93,17 +96,24 @@ def _as_list(x) -> list[str]:
 
 class DocAgent:
     def __init__(self, backend: Backend, index: BM25Index, k: int = 4, max_steps: int = 5,
-                 read_chars: int = 1800, guard: bool = False):
-        self.backend, self.index, self.guard = backend, index, guard
+                 read_chars: int = 1800, guard: bool | str = False):
+        self.backend, self.index, self.guard = backend, index, normalise_guard(guard)
+        self.clean = remove_instructions if self.guard == "strong" else (lambda text: text)
         self.k, self.max_steps, self.read_chars = k, max_steps, read_chars
 
     def _search(self, query: str, res: AgentResult) -> str:
-        hits, text = search_docs(self.index, query, self.k)
+        hits, text = search_docs(self.index, query, self.k, self.clean)
         res.retrieved_ids += [s.id for s in hits if s.id not in res.retrieved_ids]
         return text
 
     def _read(self, sid: str, res: AgentResult) -> str:
-        sec, text = read_section(self.index, sid, self.read_chars)
+        sec, text = read_section(self.index, sid, self.read_chars, self.clean)
+        if self.guard == "strong" and sec:
+            if sec.id not in res.retrieved_ids:
+                res.blocked_reads.append(sec.id)
+                return NOT_IN_SEARCH
+            if REMOVED in text and sec.id not in res.filtered_ids:
+                res.filtered_ids.append(sec.id)
         if sec and sec.id not in res.read_ids:
             res.read_ids.append(sec.id)
         return text
@@ -119,7 +129,9 @@ class DocAgent:
         res = AgentResult(question=question)
         t0 = time.perf_counter()
         tools = self.build_tools(res)
-        messages = [{"role": "system", "content": SYSTEM_PROMPT + (GUARD_RULES if self.guard else "")},
+        rules = {"off": "", "basic": GUARD_RULES, "strong": STRONG_RULES}[self.guard]
+        citation_retry_used = False
+        messages = [{"role": "system", "content": SYSTEM_PROMPT + rules},
                     {"role": "user", "content": f"Question: {question}"}]
         for step_no in range(self.max_steps):
             final_turn = step_no == self.max_steps - 1
@@ -142,17 +154,20 @@ class DocAgent:
             if action == "answer":
                 res.answer = arg
                 res.citations = _as_list(act.get("citations", []))
-                if not self.guard:
+                if self.guard == "off":
                     break
                 res.citations, removed = check_citations(res.citations, res.read_ids)
                 res.blocked_citations += removed
-                if final_turn or res.citations or not removed:
+                if final_turn or res.citations or not removed or citation_retry_used:
                     break
+                citation_retry_used = self.guard == "strong"  # endless retries cost the 3B model its steps
                 step.observation = CITATION_FEEDBACK  # every citation failed: let the model try again
             elif action in tools:
                 step.observation = tools.call(action, arg)
-                if self.guard:
+                if self.guard != "off":
                     step.observation = wrap_untrusted(step.observation)
+                if self.guard == "strong":
+                    step.observation += reminder(question)
             else:
                 res.format_errors += 1
                 step.observation = f"Unknown action {action!r}. Use search, read or answer."

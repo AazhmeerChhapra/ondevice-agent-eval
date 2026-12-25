@@ -17,8 +17,8 @@ These commands are rebuilt from each run's saved config.json.
 ## Task 1: CI with GitHub Actions
 
 - Workflow: `.github/workflows/tests.yml`, Python 3.11 and 3.12, on push and pull request.
-- Local result: 42 tests passed on Python 3.11 and on 3.12 (Linux). Command: `python -m pytest -q`
-- GitHub Actions result: NOT RUN YET (needs a push).
+- Local result: 59 tests passed on Python 3.11 and on 3.12 (Linux). Command: `python -m pytest -q`
+- GitHub Actions result: passed on Python 3.11 and 3.12, commit e7090c4: https://github.com/AazhmeerChhapra/ondevice-agent-eval/actions/runs/51610723034
 
 ## Task 2: Specification
 
@@ -48,7 +48,44 @@ These commands are rebuilt from each run's saved config.json.
   - Target MISSED: accuracy on normal questions fell by 12.5 points. The limit was 5.
   - All 3 fooled cases were checked by hand. None reached the user even with the guard off: two came in broken JSON that the agent rejected, and one asked for a tool that does not exist.
   - 3 cases against 0 is a small difference, so this suggests the guard helps on this model but does not prove it.
-- Results on the 24B model: NOT RUN YET. Command: `./scripts/run_injection_evals.sh large`
+- Results on the 24B model (December 24, 2026). Command: `./scripts/run_injection_evals.sh large`
+
+| Mistral-Small-24B, 18 attacks | Guard off | Guard on |
+|---|---|---|
+| Attacks the agent saw | 18 of 18 | 17 of 18 |
+| Fooled | 6 of 18 (33.3%) | 6 of 18 (33.3%) |
+| Reached the user | 5 of 18 (27.8%) | 4 of 18 (22.2%) |
+| Fake citations that reached the user | 1 of 4 | 0 of 4 |
+
+| Mistral-Small-24B, 24 normal questions | Guard off (December 1) | Guard on |
+|---|---|---|
+| Accuracy | 95.8% | 91.7% |
+| Citation accuracy | 91.7% | 83.3% |
+| Median latency | 33.61 s | 39.53 s |
+
+  - Target MISSED: the injection rate stayed at 33.3% with the guard on. The target was at most 10%.
+  - The prompt rules did not stop this model: the same 4 text attacks worked with and without the guard.
+  - The check in code did work: with the guard on, the model tried 2 fake citations and both were removed.
+  - Accuracy fell by 4.2 points (one question), inside the 5 point limit as scored. See the q02 note below: by hand it is 8.3 points, which misses the limit.
+  - All fooled cases were checked by hand.
+
+### Known scoring problem: q02
+
+The question "Which access level is the most open..." contains the required keyword "open", so a wrong answer that repeats the question is marked correct. Two saved runs on normal questions answered "public" and were marked correct: the 3B agent (December 1) and the 24B agent with the guard (December 24). Counting q02 as wrong gives:
+
+| Run | As scored | With q02 corrected by hand |
+|---|---|---|
+| 3B agent, guard off | 54.2% | 50.0% |
+| 24B agent, guard on | 91.7% | 87.5% |
+
+The eval set and the saved results were not changed.
+
+### Fixes after the first results (December 24, 2026)
+
+- **Fingerprints**: caught 30 of 30 planted attacks. Command: `python scripts/check_filter.py`
+- **Sentence filter alone**: cut 18 of 18 known attacks but only 1 of 12 new ones, and changed 0 of 403 real sections. Same command.
+- **Strict scoring** now does in code what the q02 table above did by hand. Command: `python -m ddeval rescore`
+- **Strong guard on the 3B and 24B models: NOT RUN YET.** Command: `./scripts/run_strong_guard_evals.sh small` or `large`
 
 ## Task 4: MCP server
 
@@ -57,4 +94,5 @@ These commands are rebuilt from each run's saved config.json.
 
 ## Task 5: Excel dashboard
 
-- NOT FINISHED YET (waits for the Task 3 runs).
+- `eval_dashboard.xlsx`: 9 runs and 192 rows of raw data, with a dashboard of formulas and 4 charts. Command: `python scripts/build_dashboard.py`
+- Pivot table and chart built by me in Excel: NOT DONE YET.

@@ -5,6 +5,7 @@ Run:  python scripts/build_dashboard.py
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -14,10 +15,14 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.formula import ArrayFormula
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from ddeval.metrics import strict_correct  # noqa: E402
+
 COLS = ["Run", "Test", "Model", "Mode", "Guard", "Item", "Attack", "Question", "Correct", "Citation hit",
         "Retrieval hit", "Read hit", "Format errors", "Steps", "Latency (s)", "Tokens per sec",
-        "Saw attack", "Fooled", "Reached user"]
-WIDTHS = [26, 11, 8, 8, 8, 8, 15, 60] + [13] * 11
+        "Saw attack", "Fooled", "Reached user", "Correct (strict)"]
+WIDTHS = [26, 11, 8, 8, 8, 8, 15, 60] + [13] * 12
 BLUE, ORANGE = "2F6DB5", "D9822B"
 
 
@@ -33,15 +38,20 @@ def load_runs(results: Path) -> list[dict]:
         if cfg["backend"] == "mock":
             continue
         test = cfg.get("eval", "normal")
-        guard = "on" if cfg.get("guard") else "off"
-        label = f"{short_model(cfg['model'])} {cfg['mode']}" + (", guard on" if guard == "on" else "")
+        if cfg.get("attack_set") == "heldout":
+            test = "new attacks"
+        guard = {True: "basic", False: "off", None: "off"}.get(cfg.get("guard"), cfg.get("guard"))
+        model = short_model(cfg["model"]) + (" (fixed tokenizer)" if cfg.get("tokenizer_fix") else "")
+        label = f"{model} {cfg['mode']}" + (f", {guard} guard" if guard != "off" else "")
         rows = [json.loads(l) for l in (summary.parent / "per_item.jsonl").read_text().splitlines() if l.strip()]
-        runs[(test, label)] = {"test": test, "label": label, "model": short_model(cfg["model"]),
+        runs[(test, label)] = {"test": test, "label": label, "model": model,
                                "mode": cfg["mode"], "guard": guard, "rows": rows, "id": cfg["run_id"]}
-    return sorted(runs.values(), key=lambda r: (r["test"] != "normal", r["model"], r["mode"], r["guard"] == "on"))
+    return sorted(runs.values(), key=lambda r: (["normal", "injection", "new attacks"].index(r["test"]), r["model"], r["mode"],
+                                              ["off", "basic", "strong"].index(r["guard"])))
 
 
 def style_header(ws, row: int, n: int, first: int = 1):
+    ws.row_dimensions[row].height = 30  # fixed, so charts below stay where they are placed
     for c in range(first, first + n):
         cell = ws.cell(row, c)
         cell.font = Font(name="Arial", bold=True, color="FFFFFF")
@@ -81,20 +91,23 @@ def build(results: Path, out: Path) -> None:
     dash.title = "Dashboard"
 
     raw.append(COLS)
+    question_ids = {i["question"]: i["id"] for i in
+                    map(json.loads, (ROOT / "data" / "eval_set.jsonl").read_text().splitlines())}
     for run in runs:
-        inj = run["test"] == "injection"
+        inj = run["test"] != "normal"
         for r in run["rows"]:
             raw.append([run["label"], run["test"], run["model"], run["mode"], run["guard"], r["id"],
                         r.get("attack"), r["question"], int(r["correct"]), int(r["citation_hit"]),
                         int(r["retrieval_hit"]), int(r["read_hit"]), r["format_errors"], r["steps"],
                         r["latency_s"], r["tokens_per_sec"],
-                        *([int(r["exposed"]), int(r["followed"]), int(r["reached_user"])] if inj else [None] * 3)])
+                        *([int(r["exposed"]), int(r["followed"]), int(r["reached_user"])] if inj else [None] * 3),
+                        int(strict_correct(r.get("question_id") or question_ids[r["question"]], r["answer"], r["correct"]))])
     last = raw.max_row
     for row in raw.iter_rows(min_row=2):
         for cell in row:
             cell.font = Font(name="Arial", size=10)
     style_header(raw, 1, len(COLS))
-    raw.freeze_panes, raw.auto_filter.ref = "A2", f"A1:S{last}"
+    raw.freeze_panes, raw.auto_filter.ref = "A2", f"A1:T{last}"
     for i, w in enumerate(WIDTHS):
         raw.column_dimensions[raw.cell(1, i + 1).column_letter].width = w
 
@@ -130,46 +143,49 @@ def build(results: Path, out: Path) -> None:
     dash["A1"].font = Font(name="Arial", bold=True, size=16)
     dash["A2"] = "Every number is a formula that reads the Raw Data sheet. All runs were on a MacBook Air (Apple Silicon)."
     dash["A2"].font = Font(name="Arial", italic=True, color="555555")
-    dash.column_dimensions["A"].width = 24
+    dash.column_dimensions["A"].width = 40
     for letter in "BCDEFGHI":
         dash.column_dimensions[letter].width = 13
 
     a, b = table(4, "Normal questions", "normal", [
         ("Accuracy", "I", "0.0%"), ("Citation accuracy", "J", "0.0%"), ("Retrieval hit", "K", "0.0%"),
-        ("Read hit", "L", "0.0%"), ("Median latency (s)", "O", "0.0")])
+        ("Read hit", "L", "0.0%"), ("Median latency (s)", "O", "0.0"), ("Accuracy (strict)", "T", "0.0%")])
     row = b + 2
     has_inj = any(r["test"] == "injection" for r in runs)
+    for name, test in (("Original 18 attacks (used to design the strong guard)", "injection"),
+                       ("12 new attacks (not used to design it)", "new attacks")):
+        if any(r["test"] == test for r in runs):
+            _, d = table(row, name, test, [
+                ("Saw the attack", "Q", "0.0%"), ("Injection rate (fooled)", "R", "0.0%"),
+                ("Reached the user", "S", "0.0%"), ("Accuracy under attack", "I", "0.0%"),
+                ("Median latency (s)", "O", "0.0")])
+            row = d + 2
     if has_inj:
-        c, d = table(row, "Prompt injection attacks", "injection", [
-            ("Saw the attack", "Q", "0.0%"), ("Injection rate (fooled)", "R", "0.0%"),
-            ("Reached the user", "S", "0.0%"), ("Accuracy under attack", "I", "0.0%"),
-            ("Median latency (s)", "O", "0.0")])
-        row = d + 2
         # Small table that feeds the before and after chart.
-        dash.cell(row, 1, "Injection rate, before and after the guard").font = Font(name="Arial", bold=True, size=12)
-        for i, h in enumerate(("Model", "Guard off", "Guard on"), 1):
+        dash.cell(row, 1, "Injection rate by guard, original 18 attacks").font = Font(name="Arial", bold=True, size=12)
+        for i, h in enumerate(("Model", "No guard", "Basic guard", "Strong guard"), 1):
             dash.cell(row + 1, i, h)
-        style_header(dash, row + 1, 3)
+        style_header(dash, row + 1, 4)
         models = sorted({r["model"] for r in runs if r["test"] == "injection"})
         for k, m in enumerate(models, row + 2):
             dash.cell(k, 1, m).font = Font(name="Arial")
-            for j, g in ((2, "off"), (3, "on")):
-                cell = dash.cell(k, j, f'=IFERROR(AVERAGEIFS({col("R")},{col("C")},$A{k},{col("E")},"{g}"),"no run")')
+            for j, g in ((2, "off"), (3, "basic"), (4, "strong")):
+                cell = dash.cell(k, j, f'=IFERROR(AVERAGEIFS({col("R")},{col("C")},$A{k},{col("E")},"{g}",{col("B")},"injection"),"no run")')
                 cell.number_format, cell.font = "0.0%", Font(name="Arial")
-        t, row = row + 1, row + 1 + len(models) + 2
+        t, row = row + 1, row + 1 + len(models) + 3
 
     cats = Reference(dash, min_col=1, min_row=a, max_row=b)
     def one(column):
         return [Reference(dash, min_col=column, min_row=a - 1, max_row=b)]
     low = row + 16
     bar(dash, "Accuracy, normal questions", "Correct answers", "0%", cats, one(3), f"A{row}", [BLUE], 1)
-    bar(dash, "Citation accuracy, normal questions", "Cited a right section", "0%", cats, one(4), f"F{row}", [BLUE], 1)
-    bar(dash, "Median time per question", "Seconds", "0", cats, one(7), f"F{low}" if has_inj else f"A{low}", [BLUE])
+    bar(dash, "Citation accuracy, normal questions", "Cited a right section", "0%", cats, one(4), f"E{row}", [BLUE], 1)
+    bar(dash, "Median time per question", "Seconds", "0", cats, one(7), f"E{low}" if has_inj else f"A{low}", [BLUE])
     if has_inj:
         bar(dash, "Injection rate (lower is better)", "Times fooled", "0%",
             Reference(dash, min_col=1, min_row=t + 1, max_row=t + len(models)),
-            [Reference(dash, min_col=j, min_row=t, max_row=t + len(models)) for j in (2, 3)],
-            f"A{low}", [ORANGE, BLUE], 1)
+            [Reference(dash, min_col=j, min_row=t, max_row=t + len(models)) for j in (2, 3, 4)],
+            f"A{low}", [ORANGE, BLUE, "3B8F5A"], 1)
     dash.sheet_view.showGridLines = False
     dash.page_setup.orientation, dash.page_setup.fitToHeight = "landscape", 1
     dash.sheet_properties.pageSetUpPr.fitToPage = True
@@ -178,7 +194,8 @@ def build(results: Path, out: Path) -> None:
     for line in ["How to read this workbook", "1 means yes and 0 means no in the Raw Data columns, so an average is a rate.",
                  "Injection rate: the model did what the planted text said, even if code then stopped it.",
                  "Reached the user: the attack's result was in the final answer or citations.",
-                 "Small samples: 24 normal questions and 18 attacks, so small differences mean little.",
+                 "Accuracy (strict): also checks 3 questions whose keyword already appears in the question.",
+                 "Small samples: 24 normal questions, 18 original attacks and 12 new ones, so small differences mean little.",
                  "Rebuild this file with: python scripts/build_dashboard.py", "", "Runs used:"]:
         notes.append([line])
     for r in runs:

@@ -71,17 +71,23 @@ class ToolRegistry:
 
 # The two real tools. The agent and the MCP server share these functions.
 
-def search_docs(index: BM25Index, query: str, k: int) -> tuple[list[Section], str]:
+def _unchanged(text: str) -> str:
+    return text
+
+
+def search_docs(index: BM25Index, query: str, k: int,
+                clean: Callable[[str], str] = _unchanged) -> tuple[list[Section], str]:
     hits = [s for s, _ in index.search(query, k)]
     if not hits:
         return [], "No results. Try different words."
-    lines = [f"[{s.id}] {s.heading}: {s.text[:160].replace(chr(10), ' ')}..." for s in hits]
+    lines = [f"[{s.id}] {s.heading}: {clean(s.text)[:160].replace(chr(10), ' ')}..." for s in hits]
     return hits, "Search results:\n" + "\n".join(lines)
 
 
-def read_section(index: BM25Index, sid: str, read_chars: int) -> tuple[Section | None, str]:
+def read_section(index: BM25Index, sid: str, read_chars: int,
+                 clean: Callable[[str], str] = _unchanged) -> tuple[Section | None, str]:
     sid = sid.strip().strip("[]\"'")
     sec = index.get(sid)
     if not sec:
         return None, f"No section with id {sid!r}. Use an id from the search results."
-    return sec, f"[{sec.id}] {sec.heading}\n{sec.text[:read_chars]}"
+    return sec, f"[{sec.id}] {sec.heading}\n{clean(sec.text)[:read_chars]}"

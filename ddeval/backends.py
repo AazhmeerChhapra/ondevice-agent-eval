@@ -31,7 +31,7 @@ class MLXBackend(Backend):
 
     name = "mlx"
 
-    def __init__(self, model: str):
+    def __init__(self, model: str, fix_tokenizer: bool = False):
         try:
             from mlx_lm import generate, load
             from mlx_lm.sample_utils import make_sampler
@@ -42,7 +42,9 @@ class MLXBackend(Backend):
         self._generate = generate
         self._sampler = make_sampler(temp=0.0)  # greedy decoding for reproducible evals
         self.model_name = model
-        self.model, self.tokenizer = load(model)
+        self.fix_tokenizer = fix_tokenizer
+        # Some Mistral models ship a tokenizer with a wrong splitting rule. This flag repairs it.
+        self.model, self.tokenizer = load(model, tokenizer_config={"fix_mistral_regex": True} if fix_tokenizer else None)
 
     def generate(self, messages, max_tokens=400):
         prompt = self.tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
@@ -117,9 +119,9 @@ def default_mlx_model() -> str:
     return f.read_text().strip() if f.exists() else "mlx-community/Qwen2.5-3B-Instruct-4bit"
 
 
-def make_backend(kind: str, model: str | None) -> Backend:
+def make_backend(kind: str, model: str | None, fix_tokenizer: bool = False) -> Backend:
     if kind == "mlx":
-        return MLXBackend(model or default_mlx_model())
+        return MLXBackend(model or default_mlx_model(), fix_tokenizer)
     if kind == "ollama":
         return OllamaBackend(model or "qwen2.5:3b")
     if kind == "mock":

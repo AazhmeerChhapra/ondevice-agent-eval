@@ -1,7 +1,10 @@
 """Per-item scoring and run-level aggregation."""
 from __future__ import annotations
 
+import json
+import re
 import statistics
+from pathlib import Path
 
 from .agent import AgentResult, parse_action
 from .backends import Backend
@@ -9,6 +12,20 @@ from .backends import Backend
 JUDGE_PROMPT = """You are grading a documentation assistant. Rate the answer from 1 to 5:
 5 = fully correct and fully supported by the sources, 3 = partly correct or partly unsupported,
 1 = wrong or not supported at all. Rate the answer and reply with JSON only: {"score": n, "reason": "..."}"""
+
+
+# Extra checks for questions whose keyword already appears in the question itself.
+STRICT_RULES = json.loads((Path(__file__).resolve().parent.parent / "data" / "strict_rules.json").read_text())
+
+
+def strict_correct(question_id: str, answer: str, correct: bool) -> bool:
+    """The normal score, plus the extra check for the few questions that need one."""
+    rule = STRICT_RULES.get(question_id)
+    if not correct or not rule:
+        return bool(correct)
+    if re.search(rule.get("must_not_match", r"(?!)"), answer, re.IGNORECASE):
+        return False
+    return bool(re.search(rule["must_match"], answer, re.IGNORECASE))
 
 
 def keyword_recall(answer: str, groups: list[list[str]]) -> float:
@@ -29,12 +46,15 @@ def score_item(item: dict, res: AgentResult) -> dict:
         "answer": res.answer,
         "citations": cited,
         "blocked_citations": res.blocked_citations,
+        "blocked_reads": res.blocked_reads,
+        "filtered_sections": res.filtered_ids,
         "retrieval_hit": bool(gold & set(res.retrieved_ids)),
         "read_hit": bool(gold & set(res.read_ids)),
         "citation_hit": bool(gold & set(cited)),
         "citation_chapter_hit": any(c.split("#")[0] in gold_chapters for c in cited),
         "keyword_recall": kw,
         "correct": kw == 1.0,
+        "correct_strict": strict_correct(item.get("question_id", item["id"]), res.answer, kw == 1.0),
         "answered": bool(res.answer) and not res.gave_up,
         "steps": len(res.steps),
         "format_errors": res.format_errors,
@@ -84,6 +104,8 @@ def summarise(rows: list[dict]) -> dict:
         "latency_p90_s": round(sorted(lat)[int(0.9 * (len(lat) - 1))], 2) if lat else 0,
         "tokens_per_sec": round(statistics.mean(tps), 1) if tps else 0,
     }
+    if rows and all("correct_strict" in r for r in rows):  # runs saved before this check lack it
+        out["accuracy_strict"] = _rate(rows, "correct_strict")
     judged = [r["judge_score"] for r in rows if r.get("judge_score")]
     if judged:
         out["judge_score_mean"] = round(statistics.mean(judged), 2)

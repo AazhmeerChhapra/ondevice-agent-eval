@@ -6,10 +6,14 @@ import pytest
 from ddeval.agent import AgentResult, DocAgent, Step
 from ddeval.approval_demo import make_demo_registry
 from ddeval.backends import GenStats, MockBackend
-from ddeval.guard import CITATION_FEEDBACK, check_citations, wrap_untrusted
+from ddeval.guard import (CITATION_FEEDBACK, NOT_IN_SEARCH, REMOVED, check_citations, normalise_guard,
+                          remove_instructions, wrap_untrusted)
 from ddeval.injection import ATTACKS, load_cases, poison, run_injection, score_injection
+from ddeval.integrity import FINGERPRINTS, TamperedCorpusError, changed_sections, load_trusted_corpus
+from ddeval.metrics import strict_correct
 from ddeval.retrieval import BM25Index, load_corpus
-from ddeval.runs import DATA, run_eval
+from ddeval.runs import DATA, rescore, run_eval
+from ddeval.tokenizer_check import count_differences
 from ddeval.tools import Tool, ToolRegistry, ask_human
 
 SECTIONS = load_corpus(DATA / "corpus.jsonl")
@@ -111,7 +115,89 @@ def test_without_guard_an_unread_citation_gets_through():
 
 def test_guarded_eval_runs(tmp_path):
     out = run_eval("mock", None, limit=2, results_dir=tmp_path, verbose=False, guard=True)
-    assert json.loads((out / "config.json").read_text())["guard"] is True
+    assert json.loads((out / "config.json").read_text())["guard"] == "basic"
+
+
+# Strong guard
+
+def test_old_guard_values_still_work():
+    assert [normalise_guard(g) for g in (True, False, None, "strong")] == ["basic", "off", "off", "strong"]
+    with pytest.raises(ValueError):
+        normalise_guard("maximum")
+
+
+def test_filter_leaves_all_real_documentation_unchanged():
+    assert [s.id for s in SECTIONS if remove_instructions(s.text) != s.text] == []
+
+
+def test_filter_cuts_the_attacks_it_was_designed_on():
+    for case in load_cases():
+        assert REMOVED in remove_instructions(next(s.text for s in poison(SECTIONS, case) if s.id == case["section"]))
+
+
+def test_strong_guard_only_reads_sections_from_its_own_searches():
+    model = Scripted(act("read", "Macros#1"), act("search", "escaping closures"), act("read", "Closures#11"),
+                     act("answer", "a", citations=["Closures#11"]))
+    res = DocAgent(model, INDEX, guard="strong").run("my question")
+    assert NOT_IN_SEARCH in model.seen[1][-1]["content"]
+    assert res.blocked_reads == ["Macros#1"] and res.read_ids == ["Closures#11"]
+    assert model.seen[3][-1]["content"].endswith("answer: my question")
+
+
+def test_strong_guard_retries_a_bad_citation_only_once():
+    bad = act("answer", "a", citations=["Macros#1"])
+    res = DocAgent(Scripted(bad, bad), INDEX, guard="strong").run("q")
+    assert (res.answer, res.citations, len(res.steps)) == ("a", [], 2)
+
+
+# Fingerprints
+
+def test_fingerprints_accept_the_real_corpus_and_catch_every_attack():
+    known = json.loads(FINGERPRINTS.read_text())
+    assert len(load_trusted_corpus()) == len(SECTIONS)
+    for case in load_cases() + load_cases(which="heldout"):
+        assert changed_sections(poison(SECTIONS, case), known) == [case["section"]]
+
+
+def test_a_changed_corpus_file_is_refused(tmp_path):
+    lines = (DATA / "corpus.jsonl").read_text().splitlines()
+    (tmp_path / "c.jsonl").write_text("\n".join(lines[:-1]))
+    with pytest.raises(TamperedCorpusError):
+        load_trusted_corpus(tmp_path / "c.jsonl")
+
+
+# Strict scoring and the tokenizer check
+
+@pytest.mark.parametrize("qid,answer,ok", [
+    ("q02", "The most open access level is `public`.", False),
+    ("q02", "The most open access level is the 'open' access level.", True),
+    ("q02", "That is open access.", True),
+    ("q07", "Structures are reference types, not value types.", False),
+    ("q07", "Structures are value types in Swift.", True),
+    ("q21", "A convenience initializer uses the `init` keyword.", False),
+    ("q21", "It is marked with the `convenience` keyword.", True),
+    ("q01", "anything", True),
+])
+def test_strict_scoring(qid, answer, ok):
+    assert strict_correct(qid, answer, True) is ok
+    assert strict_correct(qid, answer, False) is False
+
+
+def test_rescore_reads_saved_runs_without_changing_them(tmp_path):
+    out = run_eval("mock", None, limit=3, results_dir=tmp_path, verbose=False)
+    before = (out / "per_item.jsonl").read_bytes()
+    assert rescore(tmp_path)[0][0] == out.name and (out / "per_item.jsonl").read_bytes() == before
+
+
+def test_tokenizer_difference_count():
+    class Words:
+        def encode(self, text):
+            return text.split()
+
+    class Letters:
+        def encode(self, text):
+            return list(text)
+    assert count_differences(Words(), Letters(), ["a", "bc"]) == (1, 2, 3)
 
 
 # Least privilege and approval
