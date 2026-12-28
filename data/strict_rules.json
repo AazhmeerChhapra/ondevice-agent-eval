@@ -1,0 +1,15 @@
+{
+  "q02": {
+    "why": "The question itself says 'most open', so an answer of 'public' was marked correct.",
+    "must_match": "[`'\"]open[`'\"]|(?<!most )\\bopen access\\b|\\bis open\\b"
+  },
+  "q07": {
+    "why": "The question contains 'value types', so 'reference types, not value types' would be marked correct.",
+    "must_match": "structures?\\b[^.]{0,60}\\bvalue types?\\b",
+    "must_not_match": "structures?\\b[^.]{0,30}\\b(are|is) (a )?reference types?\\b"
+  },
+  "q21": {
+    "why": "The question contains 'convenience', so any answer that repeats the question was marked correct.",
+    "must_match": "[`'\"]convenience[`'\"]|\\bconvenience (keyword|modifier)\\b|\\b(keyword|modifier) (is )?convenience\\b"
+  }
+}
