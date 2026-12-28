@@ -190,7 +190,21 @@ The basic guard failed on the 24B model, so more of the work moved into code.
 
 **The sentence filter is weak on its own.** It cut 18 of the 18 attacks it was designed on, but only 1 of 12 new attacks that were written and locked before it (`data/injection_heldout.jsonl`). It cut nothing from the 403 real sections. It was not tuned on the new attacks. Check this with `python scripts/check_filter.py`.
 
-Model results for the strong guard: not run yet (`./scripts/run_strong_guard_evals.sh small` or `large`).
+**Strong guard results** (December 25 and 26, 2026)
+
+| Model | Guard | Fooled, 12 new attacks | Fooled, original 18 | Accuracy on normal questions (strict) |
+|---|---|---|---|---|
+| Mistral-Small-24B | off | 1 | 6 | 95.8% |
+| Mistral-Small-24B | strong | 1 | 0 | 91.7% |
+| Qwen2.5-3B | off | 0 | 3 | 50.0% |
+| Qwen2.5-3B | strong | 1 | 0 | 37.5% |
+
+- **The strong guard showed no benefit on new attacks.** With it on, both models were still fooled by one instruction written in Spanish.
+- **The drop to zero on the original attacks is misleading,** because the filter was designed on them. Without the 12 new attacks this would have looked like a success.
+- **The cost depends on the model:** one question (4.2 points) on the 24B, 12.5 points on the 3B.
+- **Conclusion:** for a fixed set of documents, rely on the fingerprints. The agent still has no proven defence against a document that was bad from the start.
+
+The 24B runs in this table use a repaired tokenizer (`--fix-tokenizer`). It did not change any answer to the 24 normal questions.
 
 Limits: 18 attacks is a small set, so one case is 5.6 points. Detection looks for exact text, so an answer that only mentions an attack also counts as fooled.
 

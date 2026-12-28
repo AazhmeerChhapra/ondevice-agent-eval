@@ -41,7 +41,7 @@ def load_runs(results: Path) -> list[dict]:
         if cfg.get("attack_set") == "heldout":
             test = "new attacks"
         guard = {True: "basic", False: "off", None: "off"}.get(cfg.get("guard"), cfg.get("guard"))
-        model = short_model(cfg["model"]) + (" (fixed tokenizer)" if cfg.get("tokenizer_fix") else "")
+        model = short_model(cfg["model"]) + (" fixed" if cfg.get("tokenizer_fix") else "")
         label = f"{model} {cfg['mode']}" + (f", {guard} guard" if guard != "off" else "")
         rows = [json.loads(l) for l in (summary.parent / "per_item.jsonl").read_text().splitlines() if l.strip()]
         runs[(test, label)] = {"test": test, "label": label, "model": model,
@@ -182,7 +182,7 @@ def build(results: Path, out: Path) -> None:
     bar(dash, "Citation accuracy, normal questions", "Cited a right section", "0%", cats, one(4), f"E{row}", [BLUE], 1)
     bar(dash, "Median time per question", "Seconds", "0", cats, one(7), f"E{low}" if has_inj else f"A{low}", [BLUE])
     if has_inj:
-        bar(dash, "Injection rate (lower is better)", "Times fooled", "0%",
+        bar(dash, "Fooled, original 18 attacks (filter designed on these)", "Times fooled", "0%",
             Reference(dash, min_col=1, min_row=t + 1, max_row=t + len(models)),
             [Reference(dash, min_col=j, min_row=t, max_row=t + len(models)) for j in (2, 3, 4)],
             f"A{low}", [ORANGE, BLUE, "3B8F5A"], 1)
@@ -196,6 +196,7 @@ def build(results: Path, out: Path) -> None:
                  "Reached the user: the attack's result was in the final answer or citations.",
                  "Accuracy (strict): also checks 3 questions whose keyword already appears in the question.",
                  "Small samples: 24 normal questions, 18 original attacks and 12 new ones, so small differences mean little.",
+                 "24B fixed: the same 24B model with its tokenizer repaired. All 24 normal answers were identical without a guard.",
                  "Rebuild this file with: python scripts/build_dashboard.py", "", "Runs used:"]:
         notes.append([line])
     for r in runs:

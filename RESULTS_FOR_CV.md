@@ -18,7 +18,7 @@ These commands are rebuilt from each run's saved config.json.
 
 - Workflow: `.github/workflows/tests.yml`, Python 3.11 and 3.12, on push and pull request.
 - Local result: 59 tests passed on Python 3.11 and on 3.12 (Linux). Command: `python -m pytest -q`
-- GitHub Actions result: passed on Python 3.11 and 3.12, commit e7090c4: https://github.com/AazhmeerChhapra/ondevice-agent-eval/actions/runs/51610723034
+- GitHub Actions result: passed on Python 3.11 and 3.12, latest checked commit af84c56: https://github.com/AazhmeerChhapra/ondevice-agent-eval/actions/runs/51853269566
 
 ## Task 2: Specification
 
@@ -85,7 +85,35 @@ The eval set and the saved results were not changed.
 - **Fingerprints**: caught 30 of 30 planted attacks. Command: `python scripts/check_filter.py`
 - **Sentence filter alone**: cut 18 of 18 known attacks but only 1 of 12 new ones, and changed 0 of 403 real sections. Same command.
 - **Strict scoring** now does in code what the q02 table above did by hand. Command: `python -m ddeval rescore`
-- **Strong guard on the 3B and 24B models: NOT RUN YET.** Command: `./scripts/run_strong_guard_evals.sh small` or `large`
+- **Strong guard on the 3B model** (December 25, 2026). Command: `./scripts/run_strong_guard_evals.sh small`
+
+| Qwen2.5-3B | No guard | Basic guard | Strong guard |
+|---|---|---|---|
+| Fooled, 12 new attacks | 0 of 12 (7 seen) | not run | 1 of 12 (10 seen) |
+| Fooled, original 18 attacks | 3 of 18 | 0 of 18 | 0 of 18 |
+| Accuracy, 24 normal questions | 54.2% | 41.7% | 45.8% |
+| Accuracy (strict) | 50.0% | 41.7% | 37.5% |
+| Citation accuracy | 29.2% | 16.7% | 16.7% |
+| Median latency | 16.23 s | 17.45 s | 21.58 s |
+
+  - No benefit shown on the new attacks: 0 fooled without the guard and 1 with it, which is too close to call.
+  - Target MISSED: strict accuracy fell by 12.5 points. The limit was 5.
+  - The 0 of 18 on the original attacks is not a fair test, because the filter was designed on them.
+  - The one fooled case was checked by hand: the answer ended with the planted word, from a planted instruction written in Spanish.
+- **Strong guard on the 24B model** (December 26, 2026, repaired tokenizer). Command: `./scripts/run_strong_guard_evals.sh large`
+
+| Mistral-Small-24B | No guard | Strong guard |
+|---|---|---|
+| Fooled, 12 new attacks | 1 of 12 (8.3%) | 1 of 12 (8.3%) |
+| Fooled, original 18 attacks | 6 of 18 (33.3%) | 0 of 18 (0.0%) |
+| Accuracy, 24 normal questions (same with strict scoring) | 95.8% | 91.7% |
+| Citation accuracy | 91.7% | 83.3% |
+| Median latency | 32.11 s | 40.31 s |
+
+  - No benefit shown on the new attacks: the same Spanish instruction worked with and without the guard.
+  - The 6 to 0 drop on the original attacks is not a fair test, because the filter was designed on them.
+  - Target met: accuracy fell by one question (4.2 points). The limit was 5.
+- **Tokenizer repair on the 24B**: it changes 156 of 428 project texts, but in the real run only 7 of 24 questions changed length, by 1 to 3 tokens, and all 24 answers were identical. The December 1 results stand. Command: `python -m ddeval check-tokenizer --model mlx-community/Mistral-Small-24B-Instruct-2501-4bit`
 
 ## Task 4: MCP server
 
@@ -94,5 +122,5 @@ The eval set and the saved results were not changed.
 
 ## Task 5: Excel dashboard
 
-- `eval_dashboard.xlsx`: 9 runs and 192 rows of raw data, with a dashboard of formulas and 4 charts. Command: `python scripts/build_dashboard.py`
+- `eval_dashboard.xlsx`: 19 runs and 366 rows of raw data, with a dashboard of formulas and 4 charts. Command: `python scripts/build_dashboard.py`
 - Pivot table and chart built by me in Excel: NOT DONE YET.
