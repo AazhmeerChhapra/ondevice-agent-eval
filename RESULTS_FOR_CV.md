@@ -123,4 +123,4 @@ The eval set and the saved results were not changed.
 ## Task 5: Excel dashboard
 
 - `eval_dashboard.xlsx`: 19 runs and 366 rows of raw data, with a dashboard of formulas and 4 charts. Command: `python scripts/build_dashboard.py`
-- Pivot table and chart built by me in Excel: NOT DONE YET.
+- `my_pivot.xlsx` (Sheet1): a pivot table and PivotChart I built by hand in Excel. They show fooled cases by attack type, model and guard for the original 18 attacks, 21 in total across 7 runs.
